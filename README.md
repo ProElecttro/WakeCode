@@ -1,6 +1,6 @@
 # WakeCode
 
-A daily Android alarm for LeetCode user `letscrackit01`. The looping buzzer stops when LeetCode reports a new Accepted submission for the daily problem after the alarm starts. There is no in-app snooze or dismiss button.
+A daily Android alarm for LeetCode user `letscrackit01`. The continuous two-tone buzzer stops when LeetCode reports a new Accepted submission for the daily problem after the alarm starts. There is no in-app snooze, timeout or dismiss button. The service checks playback every second and retries if playback stops, even when the network is offline.
 
 ## Install
 

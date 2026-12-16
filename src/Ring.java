@@ -19,8 +19,14 @@ public class Ring extends Service {
             .setContentType(AudioAttributes.CONTENT_TYPE_SONIFICATION).build();
         MediaPlayer mp=MediaPlayer.create(c,R.raw.buzzer,attr,0);
         if(mp!=null){
-            mp.setLooping(loop);
-            mp.start();
+            try {
+                mp.setLooping(loop);
+                mp.start();
+            } catch(RuntimeException failure){
+                mp.release();
+                if(loop) throw failure;
+                return null;
+            }
         }
         return mp;
     }
@@ -49,19 +55,58 @@ public class Ring extends Service {
                 .setContentIntent(show).setFullScreenIntent(show,true).build());
             lock=getSystemService(PowerManager.class).newWakeLock(PowerManager.PARTIAL_WAKE_LOCK,"WakeCode:verify");
             lock.acquire();
-            try {player=sound(this,true);} catch(RuntimeException ignored){}
-            if(player==null){
-                fallback=RingtoneManager.getRingtone(this,RingtoneManager.getDefaultUri(RingtoneManager.TYPE_ALARM));
-                if(fallback!=null){
-                    if(Build.VERSION.SDK_INT>=28) fallback.setLooping(true);
-                    fallback.play();
-                }
-            }
+            keepRinging.run();
         }
         if(pending!=null) pending.cancel(false);
         pending=worker.scheduleWithFixedDelay(this::verify,0,25,TimeUnit.SECONDS);
         return START_STICKY;
     }
+    // Playback recovery runs independently of the network worker.
+    final Runnable keepRinging=new Runnable(){
+        public void run(){
+            if(closed || p.getLong("start",0)!=start) return;
+            try {
+                if(player!=null && player.isPlaying()) return;
+                if(player!=null){
+                    player.release();
+                    player=null;
+                }
+                if(fallback!=null && fallback.isPlaying()) return;
+                try {
+                    player=sound(Ring.this,true);
+                    if(player!=null){
+                        player.setOnErrorListener((failed,what,extra)->{
+                            if(player==failed){
+                                player=null;
+                                failed.release();
+                                main.removeCallbacks(this);
+                                main.postDelayed(this,500);
+                            }
+                            return true;
+                        });
+                        return;
+                    }
+                } catch(RuntimeException failed){
+                    android.util.Log.w("WakeCode","Buzzer unavailable",failed);
+                }
+                if(fallback==null){
+                    fallback=RingtoneManager.getRingtone(Ring.this,
+                        RingtoneManager.getDefaultUri(RingtoneManager.TYPE_ALARM));
+                }
+                if(fallback!=null){
+                    if(Build.VERSION.SDK_INT>=28) fallback.setLooping(true);
+                    fallback.play();
+                }
+            } catch(RuntimeException failed){
+                android.util.Log.w("WakeCode","Retrying alarm playback",failed);
+                if(player!=null) player.release();
+                player=null;
+                fallback=null;
+            } finally {
+                main.postDelayed(this,1000);
+            }
+        }
+    };
     void verify(){
         if(closed || p.getLong("start",0)!=start) return;
         p.edit().putString("status","Checking LeetCode…").apply();
@@ -90,6 +135,7 @@ public class Ring extends Service {
     }
     public void onDestroy(){
         closed=true;
+        main.removeCallbacks(keepRinging);
         worker.shutdownNow();
         if(player!=null) player.release();
         if(fallback!=null) fallback.stop();
